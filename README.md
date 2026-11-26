@@ -1,56 +1,78 @@
-# Welcome to your Expo app 👋
+# Second Brain
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+An offline-first **Expo (Android + iOS)** personal capture and review app that lets you save YouTube links, Instagram Reels, screenshots, and notes with minimal friction and query them locally.
 
-## Get started
+## 1. What the App Does
 
-1. Install dependencies
+- **Three Capture Paths**
+  1. **OS Share Sheet (`expo-share-intent`)**: Share a YouTube link, Instagram Reel, URL, text snippet, or image from another app straight into Second Brain with one tap—no form or confirmation dialog.
+  2. **Automatic Foreground Screenshot Sync (`expo-media-library`)**: Imports new screenshots whenever you open or return to the app.
+  3. **Manual Capture (`src/app/capture.tsx`)**: Paste from clipboard, type a note, or pick an image from Photos with live type detection.
+- **Library (`src/app/(tabs)/index.tsx`)**: Search across titles, tags, notes, and link URLs (screenshot file paths are excluded), filter by type (`Screenshots`, `Reels`, `YouTube`, `Notes`) or `#tag`, preview screenshots full-screen, and open links in native apps.
+- **Brain & Report (`src/app/(tabs)/insights.tsx`)**: Ask natural-language questions against your local database (`Recent YouTube saves`, `Top YouTube saves`, `Recent notes`, or keyword queries), inspect KPIs (`Total Saved`, `Saved This Week`, `Top Category`) and category breakdowns, jump straight to filtered Library views by tapping any bar or tag, and copy a formatted summary digest to the clipboard.
 
-   ```bash
-   npm install
-   ```
+---
 
-2. Start the app
+## 2. Why Expo Go Won't Work
 
-   ```bash
-   npx expo start
-   ```
+Second Brain uses native capabilities that are **not** bundled in Expo Go:
+- An iOS Share Extension target and Android `ACTION_SEND` intent filters (`expo-share-intent`).
+- Granular photo-library queries and album access (`expo-media-library`).
 
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+Use an **Expo Development Build**:
 
 ```bash
-npm run reset-project
+npx expo prebuild --clean
+npx expo run:android   # or: npx expo run:ios
+# or build in the cloud with EAS:
+eas build --profile development --platform android
+eas build --profile development --platform ios
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+> **Identifier Note:** `app.json` currently uses placeholder IDs (`com.secondbrain.app` for `ios.bundleIdentifier` and `android.package`, plus `group.com.secondbrain.app` for the iOS Share Extension App Group). Replace these with your own reverse-domain identifiers before publishing.
 
-### Other setup steps
+---
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## 3. Testing the Share Sheet
 
-## Learn more
+After installing the Development Build on a physical device (or emulator with the target apps/browser):
 
-To learn more about developing your project with Expo, look at the following resources:
+- **YouTube**: Open a video or Short in the YouTube app → **Share** → select **Second Brain**. The item saves immediately as `youtube` with tag `YouTube`, displays `"Auto-saved to Second Brain"`, and enriches the title via YouTube oEmbed when online. Sharing the same link again shows `"Already in your Second Brain"`.
+- **Instagram**: Open a Reel or post in Instagram → **Share** → **Share to…** → **Second Brain**. Saved as `reel` with tag `Reels` and normalized URL.
+- **Image**: Open Gallery / Photos → pick an image → **Share** → **Second Brain**. The image is copied into app storage and saved as a `screenshot`.
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+---
 
-## Join the community
+## 4. Screenshot Sync Limitations
 
-Join our community of developers creating universal apps.
+- **Foreground & Launch Only**: Neither iOS nor Android permits a terminated/killed app to monitor screenshots silently in the background. Second Brain syncs on app launch (once SQLite is ready), when returning to the foreground (`AppState` → `'active'`), on pull-to-refresh or Settings **"Sync now"**, and via a 1.5 s debounced `MediaLibrary.addListener` while the app is active.
+- **First-Enable Baseline**: The very first sync records a baseline timestamp (`screenshot_last_sync_at`) and imports **zero** historical screenshots so your library isn't flooded with years of old images.
+- **Limited / Partial Photo Access (iOS 14+ & Android 14+)**: If you grant limited access (`accessPrivileges === 'limited'`), Second Brain only sees and syncs screenshots you explicitly allow. Settings displays a notice and (on iOS) a button to open the system photo picker.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+---
+
+## 5. Where Data Lives
+
+All data is stored locally on the device (no backend, no accounts, no cloud sync):
+- **Database**: `second-brain.db` managed by `expo-sqlite` in WAL mode.
+- **Images**: Copied into `Paths.document/screenshots/<uuid>.<ext>` via `expo-file-system`.
+- **Deletion**: Deleting a screenshot item also deletes its copied file from `screenshots/`. Uninstalling the app removes the SQLite database and all stored images permanently.
+
+---
+
+## 6. Plugging In an LLM
+
+The Brain Q&A UI depends only on the `BrainEngine` interface (`src/domain/types.ts`) and the `brain` export (`src/services/brainQuery.ts`):
+
+1. Implement `BrainEngine` (for example, `LlmBrainEngine`) using `LocalBrainEngine` to retrieve ranked local items as grounded context and an on-device or API LLM to synthesize `summary`.
+2. Swap `export const brain: BrainEngine = new LlmBrainEngine();` in `src/services/brainQuery.ts` without modifying any screen or component code.
+
+---
+
+## 7. Implementation Notes
+
+- **Routes under `src/app/`**: Expo SDK 58's default template and `AGENTS.md` place Expo Router screens under `src/app/` (with `@/*` mapped to `./src/*` in `tsconfig.json`) rather than top-level `app/`. All user-visible routes (`/`, `/insights`, `/capture`, `/settings`) match the spec.
+- **`expo-media-library` SDK 58 API**: In Expo SDK 58 (`expo-media-library@58.0.14`), the modern `Asset`, `Album`, and `Query` classes were promoted to the root package export while `getAlbumsAsync` / `getAssetsAsync` moved to `expo-media-library/legacy`. `src/services/screenshotWatcher.ts` uses the current `Asset` / `Album` / `Query` API (`requestPermissionsAsync(false, ['photo'])`, `Album.getSmartAlbums()`, `Album.getAlbumsMetadata()`, and `Query`) while preserving the exact sync behavior, 60 s overlap window, 200-asset cap, and baseline logic.
+- **`expo-file-system` Modern API**: `src/services/mediaStore.ts` uses `File`, `Directory`, and `Paths` exclusively without importing `expo-file-system/legacy`.
+- **Modal Presentation**: `capture` uses `presentation: 'formSheet'` on iOS and `'modal'` on Android to ensure predictable sizing across Android devices.
+- **Review Tracking Removed**: Per user preference, `To Review` / `Reviewed` filtering, card toggles, and unreviewed Q&A/report metrics were removed in favor of **Total Saved**, **Saved This Week**, and **Top Category** metrics and a `"Recent YouTube saves"` quick prompt. (The SQLite `reviewed` column in Migration 1 remains harmlessly with `DEFAULT 0` so existing local databases stay compatible.)
